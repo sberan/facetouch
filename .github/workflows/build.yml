@@ -18,7 +18,7 @@ jobs:
       - name: Test the blocker
         run: swift test
 
-      - name: Test detector power handling
+      - name: Test hand detection and power handling
         run: bash scripts/test-detector.sh
 
       - name: Build
@@ -67,11 +67,12 @@ jobs:
         with:
           tag_name: build-${{ steps.identity.outputs.short }}
           target_commitish: ${{ github.sha }}
-          name: FaceTouch 2.0.0 with Focus Lock (build ${{ steps.identity.outputs.short }})
+          name: FaceTouch 2.0.1 (build ${{ steps.identity.outputs.short }})
           body: |
-            FaceTouch now includes Focus Lock for X/Twitter and Reddit, alongside face-touch detection, the gradual red overlay and buzz, live preview, history, and battery-aware camera monitoring.
+            FaceTouch now ignores isolated and low-confidence hand landmarks that can appear on blankets and other objects. A finger needs at least three connected, confident joints to count; partially visible fingers still work without a visible wrist. Live preview and alerts use the same filter.
 
-            - One menu bar app controls both features.
+            - Added regression checks for phantom landmarks, uncertain detections, and real partial fingers.
+            - Face-touch detection and Focus Lock remain in one menu bar app.
             - Website unlocking requires a 15-minute wait and explicit confirmation afterward.
             - Pausing face detection or quitting FaceTouch leaves website blocking active.
             - Existing Focus Lock state and owner instructions are preserved.

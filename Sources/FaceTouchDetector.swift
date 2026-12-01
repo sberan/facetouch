@@ -54,7 +54,6 @@ private func convexHull(_ points: [CGPoint]) -> [CGPoint] {
 }
 
 /// A segment between two connected hand joints, in Vision-normalized coordinates.
-/// A joint whose neighbours weren't detected becomes a zero-length bone so it still counts.
 struct HandBone {
     let a: CGPoint
     let b: CGPoint
@@ -68,21 +67,43 @@ private let handChains: [[VNHumanHandPoseObservation.JointName]] = [
     [.wrist, .littleMCP, .littlePIP, .littleDIP, .littleTip],
 ]
 
+struct HandJoint {
+    let location: CGPoint
+    let confidence: Float
+}
+
 func handBones(_ hand: VNHumanHandPoseObservation) -> [HandBone] {
-    func point(_ joint: VNHumanHandPoseObservation.JointName) -> CGPoint? {
-        guard let p = try? hand.recognizedPoint(joint), p.confidence > 0.3 else { return nil }
-        return p.location
-    }
+    guard let points = try? hand.recognizedPoints(.all) else { return [] }
+    return handBones(joints: points.mapValues { HandJoint(location: $0.location, confidence: $0.confidence) })
+}
+
+/// Require three connected, confident joints before treating a finger as a hand.
+/// Isolated landmarks can be guesses on fabric; they must not become touch geometry,
+/// even when a different finger in the same observation is valid.
+func handBones(joints: [VNHumanHandPoseObservation.JointName: HandJoint]) -> [HandBone] {
     var bones: [HandBone] = []
     for chain in handChains {
-        let points = chain.map(point)
-        for (i, p) in points.enumerated() {
-            guard let p else { continue }
-            let next = i + 1 < points.count ? points[i + 1] : nil
-            let prev = i > 0 ? points[i - 1] : nil
-            if let next { bones.append(HandBone(a: p, b: next)) }
-            else if prev == nil { bones.append(HandBone(a: p, b: p)) }
+        var run: [CGPoint] = []
+        func finishRun() {
+            if run.count >= 3 {
+                bones += zip(run, run.dropFirst()).map { HandBone(a: $0, b: $1) }
+            }
+            run.removeAll(keepingCapacity: true)
         }
+        for name in chain {
+            guard let joint = joints[name], joint.confidence >= 0.5,
+                  joint.location.x.isFinite, joint.location.y.isFinite,
+                  (0...1).contains(joint.location.x), (0...1).contains(joint.location.y) else {
+                finishRun()
+                continue
+            }
+            if let previous = run.last,
+               hypot(joint.location.x - previous.x, joint.location.y - previous.y) < 0.00001 {
+                finishRun()
+            }
+            run.append(joint.location)
+        }
+        finishRun()
     }
     return bones
 }
