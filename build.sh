@@ -1,30 +1,43 @@
 #!/bin/bash
-set -e
+set -euo pipefail
+cd "$(dirname "$0")"
 
-APP_NAME="FaceTouch"
-BUILD_DIR=".build/release"
+APP_NAME='FaceTouch'
 APP_BUNDLE="$APP_NAME.app"
+mkdir -p .build
+STAGING=$(mktemp -d "$PWD/.build/bundle.XXXXXX")
+trap 'rm -rf "$STAGING"' EXIT
+APP="$STAGING/$APP_BUNDLE"
 
-echo "Building release..."
-swift build -c release
+BUILD_ARGS=(-c release --arch arm64 --arch x86_64)
+swift build "${BUILD_ARGS[@]}"
+BUILD_DIR=$(swift build "${BUILD_ARGS[@]}" --show-bin-path)
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/FocusLock"
+cp "$BUILD_DIR/$APP_NAME" "$APP/Contents/MacOS/"
+cp "$BUILD_DIR/FocusLockService" "$APP/Contents/Resources/focuslockd"
+cp Sources/Info.plist "$APP/Contents/"
+cp Sources/AppIcon.icns "$APP/Contents/Resources/"
+cp scripts/install-focus-lock.sh "$APP/Contents/Resources/"
+cp Resources/FocusLock/*.md "$APP/Contents/Resources/FocusLock/"
+chmod 755 "$APP/Contents/Resources/install-focus-lock.sh"
 
-echo "Creating app bundle..."
-rm -rf "$APP_BUNDLE"
-mkdir -p "$APP_BUNDLE/Contents/MacOS"
-mkdir -p "$APP_BUNDLE/Contents/Resources"
-
-cp "$BUILD_DIR/$APP_NAME" "$APP_BUNDLE/Contents/MacOS/"
-cp Sources/Info.plist "$APP_BUNDLE/Contents/"
-cp Sources/AppIcon.icns "$APP_BUNDLE/Contents/Resources/"
-
-# Sign: use Developer ID if available, otherwise ad-hoc
-DEVID="Developer ID Application: Sam Beran (3Z6WG8XPKY)"
+DEVID='Developer ID Application: Sam Beran (3Z6WG8XPKY)'
+SIGNING_ID='-'
 if security find-identity -v -p codesigning 2>/dev/null | grep -q "$DEVID"; then
-    echo "Signing with Developer ID..."
-    codesign --force --sign "$DEVID" --entitlements Sources/FaceTouch.entitlements --options runtime --deep "$APP_BUNDLE"
-else
-    echo "Developer ID not found, signing ad-hoc..."
-    codesign --force --sign - --entitlements Sources/FaceTouch.entitlements "$APP_BUNDLE"
+    SIGNING_ID="$DEVID"
 fi
+codesign --force --sign "$SIGNING_ID" --options runtime "$APP/Contents/Resources/focuslockd"
+codesign --force --sign "$SIGNING_ID" --entitlements Sources/FaceTouch.entitlements --options runtime "$APP"
+codesign --verify --deep --strict "$APP"
+for BINARY in "$APP/Contents/MacOS/FaceTouch" "$APP/Contents/Resources/focuslockd"; do
+    ARCHITECTURES=" $(lipo "$BINARY" -archs) "
+    [[ "$ARCHITECTURES" == *" arm64 "* && "$ARCHITECTURES" == *" x86_64 "* ]] || {
+        echo "Missing a release architecture: $BINARY" >&2
+        exit 1
+    }
+done
 
-echo "Done! Run with: open $APP_BUNDLE"
+# Keep an app that is currently running backed by its original executable inode.
+if [[ -e "$APP_BUNDLE" ]]; then mv "$APP_BUNDLE" "$STAGING/previous.app"; fi
+mv "$APP" "$APP_BUNDLE"
+printf 'Built %s\n' "$PWD/$APP_BUNDLE"
