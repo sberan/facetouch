@@ -1,6 +1,8 @@
 import SwiftUI
 import ServiceManagement
 import IOKit.ps
+import Combine
+import FocusLockUI
 
 @main
 struct FaceTouchApp: App {
@@ -11,11 +13,15 @@ struct FaceTouchApp: App {
     }
 }
 
+@MainActor
 class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var statusItem: NSStatusItem!
     var detector: FaceTouchDetector!
     var historyWindow: NSWindow?
     var testWindow: NSWindow?
+    private var focusLockWindow: NSWindow?
+    private var focusLock: FocusLockModel!
+    private var focusLockUpdates: AnyCancellable?
     let history = CheckHistory.shared
     let overlay = OverlayWindow()
     private var powerSource: CFRunLoopSource?
@@ -35,6 +41,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        focusLock = FocusLockModel()
+        focusLockUpdates = focusLock.$status
+            .map { "\($0?.mode ?? "missing"):\($0?.healthy ?? false)" }
+            .removeDuplicates()
+            .combineLatest(focusLock.$unavailable.removeDuplicates())
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.rebuildMenu() }
 
         // Default mouth cover threshold (0 = off)
         if UserDefaults.standard.object(forKey: "mouthCoverThreshold") == nil {
@@ -70,13 +83,23 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         updatePower()
         powerSource = IOPSNotificationCreateRunLoopSource({ context in
             guard let context else { return }
-            Unmanaged<AppDelegate>.fromOpaque(context).takeUnretainedValue().updatePower()
+            let delegate = Unmanaged<AppDelegate>.fromOpaque(context).takeUnretainedValue()
+            DispatchQueue.main.async { delegate.updatePower() }
         }, Unmanaged.passUnretained(self).toOpaque())?.takeRetainedValue()
         if let powerSource { CFRunLoopAddSource(CFRunLoopGetMain(), powerSource, .commonModes) }
         detector.start()
 
         // Enable launch at login
         enableLaunchAtLogin()
+        if !UserDefaults.standard.bool(forKey: "hasSeenFocusLock") {
+            UserDefaults.standard.set(true, forKey: "hasSeenFocusLock")
+            openFocusLock()
+        }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        openFocusLock()
+        return true
     }
 
     func rebuildMenu() {
@@ -84,11 +107,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         let statusLabel = detector?.onBattery == true ? "FaceTouch — Paused on Battery" : detector?.paused == true ? "FaceTouch — Paused" : "FaceTouch — Monitoring"
         menu.addItem(NSMenuItem(title: statusLabel, action: nil, keyEquivalent: ""))
+        let focusItem = NSMenuItem(title: focusLock?.menuTitle ?? "Focus Lock — Connecting…", action: #selector(openFocusLock), keyEquivalent: "f")
+        focusItem.image = NSImage(systemSymbolName: "lock.shield", accessibilityDescription: "Website blocking")
+        menu.addItem(focusItem)
         menu.addItem(NSMenuItem.separator())
 
         // Pause/Resume
         if detector?.paused == true {
-            let resumeItem = NSMenuItem(title: "Resume", action: #selector(togglePause), keyEquivalent: "p")
+            let resumeItem = NSMenuItem(title: "Resume Face Detection", action: #selector(togglePause), keyEquivalent: "p")
             menu.addItem(resumeItem)
         } else {
             let pauseMenu = NSMenu()
@@ -101,7 +127,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             pauseMenu.addItem(pause1h)
             let pauseDay = NSMenuItem(title: "Rest of Day", action: #selector(pauseRestOfDay), keyEquivalent: "")
             pauseMenu.addItem(pauseDay)
-            let pauseItem = NSMenuItem(title: "Pause", action: nil, keyEquivalent: "")
+            let pauseItem = NSMenuItem(title: "Pause Face Detection", action: nil, keyEquivalent: "")
             pauseItem.submenu = pauseMenu
             menu.addItem(pauseItem)
         }
@@ -161,7 +187,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         menu.addItem(NSMenuItem.separator())
         menu.addItem(NSMenuItem(title: "Test Mode (Live Preview)...", action: #selector(openTestMode), keyEquivalent: "t"))
         menu.addItem(NSMenuItem(title: "Show Full History...", action: #selector(showHistory), keyEquivalent: "h"))
-        menu.addItem(NSMenuItem(title: "Quit", action: #selector(quit), keyEquivalent: "q"))
+        menu.addItem(NSMenuItem(title: "Quit FaceTouch (website block stays on)", action: #selector(quit), keyEquivalent: "q"))
         statusItem.menu = menu
     }
 
@@ -312,6 +338,26 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         historyWindow = window
+    }
+
+    @objc func openFocusLock() {
+        if let window = focusLockWindow {
+            window.makeKeyAndOrderFront(nil)
+        } else {
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 530, height: 665),
+                styleMask: [.titled, .closable, .miniaturizable],
+                backing: .buffered,
+                defer: false
+            )
+            window.title = "FaceTouch — Focus Lock"
+            window.contentView = NSHostingView(rootView: FocusLockView(model: focusLock).preferredColorScheme(.light))
+            window.isReleasedWhenClosed = false
+            window.center()
+            window.makeKeyAndOrderFront(nil)
+            focusLockWindow = window
+        }
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     @objc func quit() {

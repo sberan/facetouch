@@ -3,35 +3,87 @@ name: Build and Release
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
 
 jobs:
   build:
-    runs-on: macos-14
-    permissions:
-      contents: write
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Test the blocker
+        run: swift test
+
+      - name: Test detector power handling
+        run: bash scripts/test-detector.sh
 
       - name: Build
         run: bash build.sh
 
-      - name: Zip app
-        run: ditto -c -k --keepParent FaceTouch.app FaceTouch.app.zip
+      - name: Package and verify
+        run: |
+          codesign --verify --deep --strict FaceTouch.app
+          plutil -lint FaceTouch.app/Contents/Info.plist
+          bash -n FaceTouch.app/Contents/Resources/install-focus-lock.sh
+          test -x FaceTouch.app/Contents/Resources/focuslockd
+          test -s FaceTouch.app/Contents/Resources/FocusLock/AGENTS.md
+          ditto -c -k --keepParent FaceTouch.app FaceTouch.app.zip
+          shasum -a 256 FaceTouch.app.zip > SHA256SUMS
 
-      - name: Get short SHA
-        id: sha
-        run: echo "short=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FaceTouch
+          path: |
+            FaceTouch.app.zip
+            SHA256SUMS
+          if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: FaceTouch
+
+      - name: Verify package checksum
+        run: sha256sum -c SHA256SUMS
+
+      - name: Get build identity
+        id: identity
+        env:
+          COMMIT_SHA: ${{ github.sha }}
+        run: echo "short=${COMMIT_SHA:0:7}" >> "$GITHUB_OUTPUT"
 
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: build-${{ steps.sha.outputs.short }}
-          name: FaceTouch (build ${{ steps.sha.outputs.short }})
+          tag_name: build-${{ steps.identity.outputs.short }}
+          target_commitish: ${{ github.sha }}
+          name: FaceTouch 2.0.0 with Focus Lock (build ${{ steps.identity.outputs.short }})
           body: |
-            Automated build from commit ${{ github.sha }}
+            FaceTouch now includes Focus Lock for X/Twitter and Reddit, alongside face-touch detection, the gradual red overlay and buzz, live preview, history, and battery-aware camera monitoring.
+
+            - One menu bar app controls both features.
+            - Website unlocking requires a 15-minute wait and explicit confirmation afterward.
+            - Pausing face detection or quitting FaceTouch leaves website blocking active.
+            - Existing Focus Lock state and owner instructions are preserved.
 
             ### Install
-            1. Download `FaceTouch.app.zip` and unzip
-            2. Run: `xattr -cr FaceTouch.app`
-            3. Drag to Applications and open
-          files: FaceTouch.app.zip
+            1. Download `FaceTouch.app.zip`, unzip it, and move FaceTouch to Applications.
+            2. Open FaceTouch, then Focus Lock from its menu. Approve the administrator prompt only when installing or updating the blocking service.
+            3. If macOS quarantines this ad-hoc-signed, non-notarized build, use the same local installation procedure as previous releases.
+
+            While blocking is active, iCloud Private Relay is unavailable. This is a commitment tool: administrator access and custom networking software can still bypass it.
+
+            Build commit: ${{ github.sha }}. `SHA256SUMS` verifies the downloaded archive.
+          files: |
+            FaceTouch.app.zip
+            SHA256SUMS

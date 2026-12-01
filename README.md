@@ -1,6 +1,6 @@
 # FaceTouch
 
-A macOS menu bar app that watches for face touching via your webcam.
+A macOS menu bar app that watches for face touching via your webcam and keeps X and Reddit out of reach with Focus Lock.
 
 <img width="632" height="560" alt="image" src="https://github.com/user-attachments/assets/62fbd862-74c5-49eb-a527-f52ee3d1d3c6" />
 
@@ -11,6 +11,8 @@ I built this because I kept catching myself picking at my beard while thinking a
 Facetouch uses Apple's Vision framework to detect hand-face contact and color analysis to catch fabric covering the mouth area.
 
 ## What it does
+
+- **Focus Lock** — blocks X/Twitter and Reddit from the same menu bar app. Unlocking requires a 15-minute wait followed by an explicit confirmation.
 
 - **Face touch detection** — tracks hand joints and flags when any get too close to your face
 - **Mouth covered detection** (optional) — compares lip color to cheek skin tone to detect fabric (shirt collar, mask, etc.)
@@ -23,7 +25,19 @@ Facetouch uses Apple's Vision framework to detect hand-face contact and color an
 - Automatically pauses on battery power and resumes on external power, preserving manual pauses. Live preview closes on battery power.
 - Automatically pauses when your screen sleeps
 
-## How it works
+## Focus Lock
+
+Open **Focus Lock** from the FaceTouch menu. On first setup, choose **Install & block X and Reddit** and approve the macOS administrator prompt. Existing Focus Lock installations are reused, including their current block, unlock timer, and owner instructions.
+
+The blocker runs as a separate root-owned background service. Pausing face detection, switching to battery power, closing its window, or quitting FaceTouch does not stop website blocking. macOS starts the service at boot and restarts it if it exits.
+
+To unlock, start the 15-minute wait in FaceTouch. The sites stay blocked throughout the wait and afterward until you choose **Unlock now**. You can cancel the request. Sleep counts; time powered off does not. Changing the system clock cannot shorten the wait.
+
+Blocking combines hosts entries, domain-specific DNS, and managed browser rules. Chrome and Firefox receive additional URL rules; Safari and apps using macOS DNS use the system block. X/Twitter and Reddit subdomains, media hosts, and short links are included. Unrelated DNS and VPN settings are preserved. iCloud Private Relay is unavailable while blocking is on and that restriction is removed when you unlock.
+
+This is a commitment tool, not an absolute security boundary: an administrator can deliberately undo it, and custom proxies or software that bypasses these layers can still access content. Agent reminders in the service files ask maintenance tools to preserve the protection, but do not enforce access control. The service does not record or forward your browsing activity.
+
+## How face detection works
 
 The detector grabs frames from your front camera at whatever interval you set. For each check it looks at up to 30 frames (about a second) and alerts on the first one that shows a touch, since the first frames after the camera wakes up are dark while it auto-exposes.
 
@@ -42,7 +56,7 @@ Grab `FaceTouch.app.zip` from [Releases](https://github.com/sberan/facetouch/rel
 
 If macOS blocks it on first launch, run `xattr -cr FaceTouch.app` in Terminal.
 
-Requires macOS 14+.
+Requires macOS 14+. Releases include native Apple Silicon and Intel executables.
 
 ## Build from source
 
@@ -53,4 +67,13 @@ bash build.sh
 open FaceTouch.app
 ```
 
-Needs Xcode command line tools (`xcode-select --install`).
+Needs Xcode command line tools (`xcode-select --install`). The build includes the Focus Lock service and installer; it has no external package dependencies.
+
+Run the blocker and existing detector checks with:
+
+```sh
+swift test
+bash scripts/test-detector.sh
+```
+
+The app is signed with a Developer ID when one is available locally, otherwise ad hoc. GitHub builds are not notarized. CI tests and builds pull requests, and publishes `FaceTouch.app.zip` with a SHA-256 checksum after a successful push to `main`.
