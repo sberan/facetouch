@@ -12,10 +12,22 @@ APP="$STAGING/$APP_BUNDLE"
 BUILD_ARGS=(-c release --arch arm64 --arch x86_64)
 swift build "${BUILD_ARGS[@]}"
 BUILD_DIR=$(swift build "${BUILD_ARGS[@]}" --show-bin-path)
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/FocusLock"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/FocusLock" "$APP/Contents/Frameworks"
+SPARKLE_FRAMEWORK=$(python3 - <<'PYTHON'
+from pathlib import Path
+frameworks = list(Path('.build/artifacts').rglob('Sparkle.framework'))
+assert len(frameworks) == 1, f'Expected one Sparkle framework, found {len(frameworks)}'
+print(frameworks[0])
+PYTHON
+)
+ditto "$SPARKLE_FRAMEWORK" "$APP/Contents/Frameworks/Sparkle.framework"
 cp "$BUILD_DIR/$APP_NAME" "$APP/Contents/MacOS/"
 cp "$BUILD_DIR/FocusLockService" "$APP/Contents/Resources/focuslockd"
 cp Sources/Info.plist "$APP/Contents/"
+if [[ -n "${FACETOUCH_BUILD_NUMBER:-}" ]]; then
+    [[ "$FACETOUCH_BUILD_NUMBER" =~ ^[0-9]+$ ]] || exit 1
+    plutil -replace CFBundleVersion -string "$FACETOUCH_BUILD_NUMBER" "$APP/Contents/Info.plist"
+fi
 cp Sources/AppIcon.icns "$APP/Contents/Resources/"
 cp scripts/install-focus-lock.sh "$APP/Contents/Resources/"
 cp Resources/FocusLock/*.md "$APP/Contents/Resources/FocusLock/"
@@ -26,8 +38,19 @@ SIGNING_ID='-'
 if security find-identity -v -p codesigning 2>/dev/null | grep -q "$DEVID"; then
     SIGNING_ID="$DEVID"
 fi
+SIGNING_ENTITLEMENTS="$STAGING/signing.entitlements"
+cp Sources/FaceTouch.entitlements "$SIGNING_ENTITLEMENTS"
+if [[ "$SIGNING_ID" == '-' ]]; then
+    # Ad-hoc builds have no Team ID, so macOS cannot match the embedded framework
+    # using Library Validation. Keep the other hardened-runtime protections.
+    /usr/libexec/PlistBuddy -c 'Add :com.apple.security.cs.disable-library-validation bool true' "$SIGNING_ENTITLEMENTS"
+fi
+SPARKLE="$APP/Contents/Frameworks/Sparkle.framework"
+for COMPONENT in "$SPARKLE/Versions/B/XPCServices/Installer.xpc" "$SPARKLE/Versions/B/XPCServices/Downloader.xpc" "$SPARKLE/Versions/B/Autoupdate" "$SPARKLE/Versions/B/Updater.app" "$SPARKLE"; do
+    codesign --force --sign "$SIGNING_ID" --options runtime --preserve-metadata=entitlements "$COMPONENT"
+done
 codesign --force --sign "$SIGNING_ID" --options runtime "$APP/Contents/Resources/focuslockd"
-codesign --force --sign "$SIGNING_ID" --entitlements Sources/FaceTouch.entitlements --options runtime "$APP"
+codesign --force --sign "$SIGNING_ID" --entitlements "$SIGNING_ENTITLEMENTS" --options runtime "$APP"
 codesign --verify --deep --strict "$APP"
 for BINARY in "$APP/Contents/MacOS/FaceTouch" "$APP/Contents/Resources/focuslockd"; do
     ARCHITECTURES=" $(lipo "$BINARY" -archs) "

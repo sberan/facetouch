@@ -65,7 +65,9 @@ PLISTDATA
 /usr/sbin/chown root:wheel "$PLIST"
 /bin/chmod 644 "$PLIST"
 if [[ "$APP" != "$DEST" ]]; then /usr/bin/ditto "$APP" "$DEST"; fi
-/usr/sbin/chown -R root:wheel "$DEST"
+# The GUI must be user-owned for automatic app updates. The daemon, state,
+# launch configuration, and blocking rules above remain protected by root.
+/usr/sbin/chown -R "$OWNER_UID":staff "$DEST"
 /bin/chmod -R go-w "$DEST"
 /bin/launchctl enable "system/$LABEL"
 if /bin/launchctl print "system/$LABEL" >/dev/null 2>&1; then

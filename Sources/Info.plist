@@ -9,9 +9,27 @@
     <key>CFBundleExecutable</key>
     <string>FaceTouch</string>
     <key>CFBundleShortVersionString</key>
-    <string>2.0.1</string>
+    <string>2.1.0</string>
     <key>CFBundleVersion</key>
-    <string>2.0.1</string>
+    <string>3</string>
+    <key>SUFeedURL</key>
+    <string>https://github.com/sberan/facetouch/releases/latest/download/appcast.xml</string>
+    <key>SUPublicEDKey</key>
+    <string>PfJ+9HE5BhNm2P9RcHoDT5HuCjhBLIy0pRTCxwp0x4M=</string>
+    <key>SUEnableAutomaticChecks</key>
+    <true/>
+    <key>SUAutomaticallyUpdate</key>
+    <true/>
+    <key>SUScheduledCheckInterval</key>
+    <integer>21600</integer>
+    <key>SUScheduledImpatientCheckInterval</key>
+    <integer>86400</integer>
+    <key>SUVerifyUpdateBeforeExtraction</key>
+    <true/>
+    <key>SURequireSignedFeed</key>
+    <true/>
+    <key>SUSignedFeedFailureExpirationInterval</key>
+    <integer>0</integer>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>CFBundlePackageType</key>

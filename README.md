@@ -12,6 +12,8 @@ Facetouch uses Apple's Vision framework to detect hand-face contact and color an
 
 ## What it does
 
+- **Automatic updates** — checks every six hours, downloads signed updates, and installs them when FaceTouch quits or restarts. You can also choose **Check for Updates…** from the menu.
+
 - **Focus Lock** — blocks X/Twitter and Reddit from the same menu bar app. Unlocking requires a 15-minute wait followed by an explicit confirmation.
 
 - **Face touch detection** — requires connected, confident hand joints and flags when a finger gets too close to your face
@@ -58,6 +60,14 @@ If macOS blocks it on first launch, run `xattr -cr FaceTouch.app` in Terminal.
 
 Requires macOS 14+. Releases include native Apple Silicon and Intel executables.
 
+## Automatic updates
+
+Version 2.1 and later use Sparkle to verify the signed update feed and downloaded archive before extraction. Updates install on quit; after a day without quitting, Sparkle can offer a restart to finish an update. Use **Automatic Updates** in the menu to change this preference. No system profiling is enabled.
+
+The FaceTouch app is owned by your Mac account so routine app updates do not need administrator authentication. The Focus Lock service, state, and rules stay root-owned and continue running during app updates. Updating that protected service still requires the app's normal administrator prompt.
+
+Older versions need one manual update to gain automatic updates. Release builds use increasing GitHub workflow run numbers for update comparison. The release workflow signs archives and appcasts using the repository's encrypted `SPARKLE_PRIVATE_KEY` Actions secret; the backup signing key is stored in the maintainer's macOS Keychain under the `com.facetouch.app` Sparkle account. Never commit or bundle that private key.
+
 ## Build from source
 
 ```
@@ -67,13 +77,15 @@ bash build.sh
 open FaceTouch.app
 ```
 
-Needs Xcode command line tools (`xcode-select --install`). The build includes the Focus Lock service and installer; it has no external package dependencies.
+Needs Xcode command line tools (`xcode-select --install`). The build includes the Focus Lock service and installer; it downloads the checksum-pinned Sparkle 2.10.1 framework through Swift Package Manager.
 
 Run the blocker, hand-detection regression, and detector power checks with:
 
 ```sh
 swift test
 bash scripts/test-detector.sh
+bash build.sh
+python3 scripts/test-updater.py
 ```
 
-The app is signed with a Developer ID when one is available locally, otherwise ad hoc. GitHub builds are not notarized. CI tests and builds pull requests, and publishes `FaceTouch.app.zip` with a SHA-256 checksum after a successful push to `main`.
+The app is signed with a Developer ID when one is available locally, otherwise ad hoc. GitHub builds are not notarized. Ad hoc UI builds disable Library Validation to load the embedded Sparkle framework without an Apple signing identity; other hardened-runtime settings and the protected service's signing settings are preserved. CI tests and builds pull requests, and publishes `FaceTouch.app.zip` with a SHA-256 checksum after a successful push to `main`.
