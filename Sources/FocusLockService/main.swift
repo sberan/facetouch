@@ -67,6 +67,7 @@ final class Enforcement {
     }
     func policies(blocking: Bool) throws {
         if blocking {
+            try fm.createDirectory(atPath: "/Library/Managed Preferences", withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
             let browsers = ["com.google.Chrome", "com.microsoft.Edge", "com.brave.Browser", "org.chromium.Chromium", "com.vivaldi.Vivaldi", "company.thebrowser.Browser"]
             for browser in browsers { try preparePolicy("/Library/Managed Preferences/\(browser).plist", firefox: false) }
             try preparePolicy("/Library/Managed Preferences/org.mozilla.firefox.plist", firefox: true)
