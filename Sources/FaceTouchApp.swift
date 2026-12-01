@@ -3,6 +3,7 @@ import ServiceManagement
 import IOKit.ps
 import Combine
 import FocusLockUI
+import Sparkle
 
 @main
 struct FaceTouchApp: App {
@@ -10,6 +11,11 @@ struct FaceTouchApp: App {
 
     var body: some Scene {
         Settings { EmptyView() }
+            .commands {
+                CommandGroup(after: .appInfo) {
+                    Button("Check for Updates…") { appDelegate.checkForUpdates() }
+                }
+            }
     }
 }
 
@@ -22,6 +28,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var focusLockWindow: NSWindow?
     private var focusLock: FocusLockModel!
     private var focusLockUpdates: AnyCancellable?
+    private let updaterController = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: nil, userDriverDelegate: nil)
     let history = CheckHistory.shared
     let overlay = OverlayWindow()
     private var powerSource: CFRunLoopSource?
@@ -41,6 +48,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        updaterController.startUpdater()
         focusLock = FocusLockModel()
         focusLockUpdates = focusLock.$status
             .map { "\($0?.mode ?? "missing"):\($0?.healthy ?? false)" }
@@ -187,8 +195,27 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         menu.addItem(NSMenuItem.separator())
         menu.addItem(NSMenuItem(title: "Test Mode (Live Preview)...", action: #selector(openTestMode), keyEquivalent: "t"))
         menu.addItem(NSMenuItem(title: "Show Full History...", action: #selector(showHistory), keyEquivalent: "h"))
+        let updateItem = NSMenuItem(title: "Check for Updates…", action: #selector(SPUStandardUpdaterController.checkForUpdates(_:)), keyEquivalent: "")
+        updateItem.target = updaterController
+        menu.addItem(updateItem)
+        let automaticUpdates = NSMenuItem(title: "Automatic Updates", action: #selector(toggleAutomaticUpdates), keyEquivalent: "")
+        automaticUpdates.state = updaterController.updater.automaticallyChecksForUpdates && updaterController.updater.automaticallyDownloadsUpdates ? .on : .off
+        menu.addItem(automaticUpdates)
+        menu.addItem(NSMenuItem.separator())
         menu.addItem(NSMenuItem(title: "Quit FaceTouch (website block stays on)", action: #selector(quit), keyEquivalent: "q"))
         statusItem.menu = menu
+    }
+
+    @objc func checkForUpdates() {
+        updaterController.checkForUpdates(nil)
+    }
+
+    @objc func toggleAutomaticUpdates() {
+        let updater = updaterController.updater
+        let enabled = !(updater.automaticallyChecksForUpdates && updater.automaticallyDownloadsUpdates)
+        updater.automaticallyChecksForUpdates = enabled
+        updater.automaticallyDownloadsUpdates = enabled
+        rebuildMenu()
     }
 
     func flashGreen() {

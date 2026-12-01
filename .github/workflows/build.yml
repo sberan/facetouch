@@ -6,6 +6,10 @@ on:
   pull_request:
     branches: [main]
 
+concurrency:
+  group: facetouch-${{ github.ref }}
+  cancel-in-progress: false
+
 permissions:
   contents: read
 
@@ -22,7 +26,12 @@ jobs:
         run: bash scripts/test-detector.sh
 
       - name: Build
+        env:
+          FACETOUCH_BUILD_NUMBER: ${{ github.run_number }}
         run: bash build.sh
+
+      - name: Test signed automatic updates
+        run: python3 scripts/test-updater.py
 
       - name: Package and verify
         run: |
@@ -31,6 +40,7 @@ jobs:
           bash -n FaceTouch.app/Contents/Resources/install-focus-lock.sh
           test -x FaceTouch.app/Contents/Resources/focuslockd
           test -s FaceTouch.app/Contents/Resources/FocusLock/AGENTS.md
+          test -f FaceTouch.app/Contents/Frameworks/Sparkle.framework/Sparkle
           ditto -c -k --keepParent FaceTouch.app FaceTouch.app.zip
           shasum -a 256 FaceTouch.app.zip > SHA256SUMS
 
@@ -45,46 +55,49 @@ jobs:
   release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: macos-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+
       - uses: actions/download-artifact@v4
         with:
           name: FaceTouch
 
       - name: Verify package checksum
-        run: sha256sum -c SHA256SUMS
+        run: shasum -a 256 -c SHA256SUMS
 
       - name: Get build identity
         id: identity
         env:
           COMMIT_SHA: ${{ github.sha }}
-        run: echo "short=${COMMIT_SHA:0:7}" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "short=${COMMIT_SHA:0:7}" >> "$GITHUB_OUTPUT"
+          VERSION=$(/usr/bin/plutil -extract CFBundleShortVersionString raw -o - Sources/Info.plist)
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Sign the update and feed
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: bash scripts/publish-appcast.sh 'build-${{ steps.identity.outputs.short }}'
 
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ steps.identity.outputs.short }}
           target_commitish: ${{ github.sha }}
-          name: FaceTouch 2.0.1 (build ${{ steps.identity.outputs.short }})
+          name: FaceTouch ${{ steps.identity.outputs.version }} (build ${{ steps.identity.outputs.short }})
+          generate_release_notes: true
           body: |
-            FaceTouch now ignores isolated and low-confidence hand landmarks that can appear on blankets and other objects. A finger needs at least three connected, confident joints to count; partially visible fingers still work without a visible wrist. Live preview and alerts use the same filter.
+            FaceTouch checks for updates every six hours, downloads verified updates in the background, and installs them when you quit or restart the app. Use **Check for Updates…** for a manual check or to install a downloaded update now.
 
-            - Added regression checks for phantom landmarks, uncertain detections, and real partial fingers.
-            - Face-touch detection and Focus Lock remain in one menu bar app.
-            - Website unlocking requires a 15-minute wait and explicit confirmation afterward.
-            - Pausing face detection or quitting FaceTouch leaves website blocking active.
-            - Existing Focus Lock state and owner instructions are preserved.
+            Update archives and the feed are signed with FaceTouch's Ed25519 update key. The protected Focus Lock service keeps running independently; service upgrades still use the administrator prompt and preserve the block and 15-minute wait.
 
-            ### Install
-            1. Download `FaceTouch.app.zip`, unzip it, and move FaceTouch to Applications.
-            2. Open FaceTouch, then Focus Lock from its menu. Approve the administrator prompt only when installing or updating the blocking service.
-            3. If macOS quarantines this ad-hoc-signed, non-notarized build, use the same local installation procedure as previous releases.
+            Existing versions need this one manual update to gain automatic updates. The FaceTouch app should be owned by your Mac account so it can update itself; the Focus Lock daemon and its state remain root-owned.
 
-            While blocking is active, iCloud Private Relay is unavailable. This is a commitment tool: administrator access and custom networking software can still bypass it.
-
-            Build commit: ${{ github.sha }}. `SHA256SUMS` verifies the downloaded archive.
+            Download and unzip `FaceTouch.app.zip` into Applications. The build is ad hoc signed and not notarized. Build commit: ${{ github.sha }}. `SHA256SUMS` verifies the downloaded archive.
           files: |
             FaceTouch.app.zip
             SHA256SUMS
+            appcast.xml
