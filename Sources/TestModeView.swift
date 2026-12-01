@@ -111,7 +111,7 @@ class TouchDetectionController: ObservableObject {
 
         DispatchQueue.main.async {
             self.faceDetected = !faces.isEmpty
-            self.handsDetected = !hands.isEmpty
+            self.handsDetected = !bones.isEmpty
             self.touching = isTouching
             self.mouthCovered = isMouthCovered
             self.mouthColorDelta = delta
@@ -122,8 +122,8 @@ class TouchDetectionController: ObservableObject {
                 self.statusText = "FACE TOUCH DETECTED"
             } else if faces.isEmpty {
                 self.statusText = "No face detected"
-            } else if hands.isEmpty {
-                self.statusText = "Face detected — hands not visible"
+            } else if bones.isEmpty {
+                self.statusText = "Face detected — no clear hand detected"
             } else {
                 self.statusText = "Clear — no face touching"
             }
